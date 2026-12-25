@@ -3,8 +3,21 @@
 import { REPORTING_CURRENCY, toReporting, type FxRates } from "./fx";
 import type { Contract, Currency } from "./types";
 
-export type PaymentState = "paid_in_full" | "collected" | "due" | "overdue" | "no_due_date";
-export type InstalmentState = "collected" | "due" | "overdue" | "no_due_date";
+export type PaymentState = "paid_in_full" | "collected" | "due" | "overdue" | "no_due_date" | "withdrawn";
+export type InstalmentState = "collected" | "due" | "overdue" | "no_due_date" | "written_off";
+
+/** Recorded when a member no longer wants to go ahead: money already collected stays, the rest is written off. */
+export interface Withdrawal {
+  at: string; // ISO
+  by: string; // staff id
+  byName: string;
+  reason: string | null;
+}
+
+export function withdrawalOf(c: Pick<Contract, "providerData">): Withdrawal | null {
+  const w = (c.providerData as { withdrawal?: Withdrawal } | null)?.withdrawal;
+  return w && w.at ? w : null;
+}
 
 /** A scheduled payment, normalised so older single-balance contracts look the same. */
 export interface PlanItem {
@@ -34,6 +47,9 @@ export interface PaymentRow {
   state: PaymentState;
   /** Days the earliest overdue instalment is late. */
   daysOverdue: number;
+  /** Uncollected amount written off because the member is no longer interested. */
+  writtenOff: number;
+  withdrawal: Withdrawal | null;
 }
 
 export const PAYMENT_STATE_LABELS: Record<PaymentState, string> = {
@@ -42,6 +58,7 @@ export const PAYMENT_STATE_LABELS: Record<PaymentState, string> = {
   due: "Due",
   overdue: "Overdue",
   no_due_date: "Due — no date",
+  withdrawn: "No longer interested",
 };
 
 export const INSTALMENT_STATE_LABELS: Record<InstalmentState, string> = {
@@ -49,19 +66,22 @@ export const INSTALMENT_STATE_LABELS: Record<InstalmentState, string> = {
   due: "Due",
   overdue: "Overdue",
   no_due_date: "No due date",
+  written_off: "Written off",
 };
 
 function daysBetween(a: string, b: string) {
   return Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
 }
 
-function itemState(dueDate: string | null, collectedAt: string | null, today: string): InstalmentState {
+function itemState(dueDate: string | null, collectedAt: string | null, today: string, withdrawn: boolean): InstalmentState {
   if (collectedAt) return "collected";
+  if (withdrawn) return "written_off";
   if (!dueDate) return "no_due_date";
   return dueDate < today ? "overdue" : "due";
 }
 
 export function planOf(c: Contract, today: string): PlanItem[] {
+  const withdrawn = !!withdrawalOf(c);
   const raw =
     c.instalments?.length
       ? c.instalments.map((it) => ({ id: it.id, amount: it.amount, dueDate: it.dueDate, collectedAt: it.collectedAt }))
@@ -70,7 +90,7 @@ export function planOf(c: Contract, today: string): PlanItem[] {
         : [];
   return raw
     .map((it) => {
-      const state = itemState(it.dueDate, it.collectedAt, today);
+      const state = itemState(it.dueDate, it.collectedAt, today, withdrawn);
       return { ...it, state, daysOverdue: state === "overdue" && it.dueDate ? daysBetween(it.dueDate, today) : 0 };
     })
     .sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999"));
@@ -79,13 +99,16 @@ export function planOf(c: Contract, today: string): PlanItem[] {
 export function paymentRow(c: Contract, today: string): PaymentRow {
   const plan = planOf(c, today);
   const balance = plan.reduce((s, it) => s + it.amount, 0);
-  const open = plan.filter((it) => !it.collectedAt);
+  const withdrawal = withdrawalOf(c);
+  const open = plan.filter((it) => !it.collectedAt && it.state !== "written_off");
+  const writtenOff = plan.filter((it) => it.state === "written_off").reduce((s, it) => s + it.amount, 0);
   const outstanding = open.reduce((s, it) => s + it.amount, 0);
-  const collectedPlan = balance - outstanding;
+  const collectedPlan = balance - outstanding - writtenOff;
   const overdue = open.filter((it) => it.state === "overdue");
   const next = open[0] ?? null;
   let state: PaymentState;
-  if (plan.length === 0) state = "paid_in_full";
+  if (withdrawal) state = "withdrawn";
+  else if (plan.length === 0) state = "paid_in_full";
   else if (open.length === 0) state = "collected";
   else if (overdue.length) state = "overdue";
   else if (!next?.dueDate) state = "no_due_date";
@@ -99,11 +122,13 @@ export function paymentRow(c: Contract, today: string): PaymentRow {
     balance,
     outstanding,
     totalCollected: c.amountPaid + collectedPlan,
-    paidCount: plan.length - open.length,
+    paidCount: plan.filter((it) => it.collectedAt).length,
     next,
     lastCollectedOn: collectedDates.length ? collectedDates[collectedDates.length - 1].slice(0, 10) : null,
     state,
     daysOverdue: overdue.length ? Math.max(...overdue.map((it) => it.daysOverdue)) : 0,
+    writtenOff,
+    withdrawal,
   };
 }
 
@@ -149,7 +174,7 @@ export function paymentTotals(rows: PaymentRow[], today: string, rates: FxRates 
 
 /** Overdue first (most overdue on top), then upcoming by next due date, then settled. */
 export function sortPaymentRows(rows: PaymentRow[]): PaymentRow[] {
-  const rank: Record<PaymentState, number> = { overdue: 0, due: 1, no_due_date: 2, collected: 3, paid_in_full: 4 };
+  const rank: Record<PaymentState, number> = { overdue: 0, due: 1, no_due_date: 2, collected: 3, paid_in_full: 4, withdrawn: 5 };
   return [...rows].sort((a, b) =>
     rank[a.state] - rank[b.state] ||
     (a.state === "overdue" ? b.daysOverdue - a.daysOverdue : 0) ||
@@ -169,6 +194,6 @@ export function parsePaymentView(v: string | undefined | null): PaymentView {
 export function inPaymentView(r: PaymentRow, view: PaymentView): boolean {
   return view === "all" ? true
     : view === "overdue" ? r.state === "overdue"
-    : view === "settled" ? r.state === "collected" || r.state === "paid_in_full"
+    : view === "settled" ? r.state === "collected" || r.state === "paid_in_full" || r.state === "withdrawn"
     : r.outstanding > 0;
 }

@@ -17,7 +17,7 @@ import { templateForTier } from "./templates";
 import { audit } from "./audit";
 import { fxRatesFor } from "./fx";
 import { calendarLinks, contractIcs, hasUpcomingPayments, memberCalendarToken } from "./calendar";
-import { planOf } from "../payments";
+import { planOf, withdrawalOf, type Withdrawal } from "../payments";
 import { rateLimit } from "../rate-limit";
 
 import { UserFacingError } from "../errors";
@@ -340,6 +340,7 @@ export async function setInstalmentCollected(user: StaffUser, contract: Contract
   if (!canAccess(user, contract)) throw new UserFacingError("Contract not found.");
   if (contract.status !== "signed") throw new UserFacingError("Payments are tracked once the contract is signed.");
   if (!collected && user.role !== "admin") throw new UserFacingError("Only administrators can undo a recorded payment.");
+  if (collected && withdrawalOf(contract)) throw new UserFacingError("This member is marked as no longer interested, so their remaining payments are written off. Undo that first to record another payment.");
   const store = await getStore();
   const now = new Date().toISOString();
   let amount: number;
@@ -364,6 +365,37 @@ export async function setInstalmentCollected(user: StaffUser, contract: Contract
   await audit(contract.id, { type: "staff", user }, collected ? "payment.balance_collected" : "payment.balance_uncollected", {
     instalmentId, amount, currency: contract.currency, dueDate,
   }, meta);
+  return updated;
+}
+
+/**
+ * Marks a signed contract's member as no longer interested (administrators only). Money already
+ * collected stays recorded; instalments not yet collected are written off and stop counting as
+ * "to collect" or overdue. The signed agreement itself is not changed, and this can be undone.
+ */
+export async function setNoLongerInterested(admin: StaffUser, contract: Contract, withdrawn: boolean, reason: string | null, meta: RequestMeta): Promise<Contract> {
+  if (admin.role !== "admin") throw new UserFacingError("Only administrators can mark a member as no longer interested.");
+  if (contract.status !== "signed") throw new UserFacingError("Only signed contracts can be marked as no longer interested. Delete an unsigned contract instead.");
+  const current = withdrawalOf(contract);
+  if (!!current === withdrawn) return contract;
+  const store = await getStore();
+  const { withdrawal: _old, ...rest } = (contract.providerData ?? {}) as Record<string, unknown> & { withdrawal?: unknown };
+  void _old;
+  const today = new Date().toISOString().slice(0, 10);
+  const plan = planOf(contract, today);
+  const uncollected = plan.filter((it) => !it.collectedAt).reduce((s, it) => s + it.amount, 0);
+  let updated: Contract;
+  if (withdrawn) {
+    const withdrawal: Withdrawal = { at: new Date().toISOString(), by: admin.id, byName: admin.fullName, reason: reason?.trim().slice(0, 500) || null };
+    updated = await store.updateContract(contract.id, { providerData: { ...rest, withdrawal } });
+    await audit(contract.id, { type: "staff", user: admin }, "contract.withdrawn", {
+      reason: withdrawal.reason, amountKept: contract.amountPaid + plan.filter((it) => it.collectedAt).reduce((s, it) => s + it.amount, 0),
+      amountWrittenOff: uncollected, currency: contract.currency,
+    }, meta);
+  } else {
+    updated = await store.updateContract(contract.id, { providerData: rest });
+    await audit(contract.id, { type: "staff", user: admin }, "contract.withdrawal_undone", { previously: current }, meta);
+  }
   return updated;
 }
 

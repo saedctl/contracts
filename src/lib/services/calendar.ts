@@ -66,7 +66,7 @@ export async function resolveCalendarToken(token: string): Promise<CalendarOwner
 function contractEvents(c: Contract, audience: "member" | "staff"): IcsEvent[] {
   const today = todayISO();
   const plan = planOf(c, today);
-  return plan.filter((it) => it.dueDate).map((it, i) => {
+  return plan.map((it, i) => ({ it, i })).filter(({ it }) => it.dueDate && it.state !== "written_off").map(({ it, i }) => {
     const amount = formatMoney(it.amount, c.currency);
     const which = plan.length > 1 ? `Instalment ${i + 1} of ${plan.length}` : "Balance";
     const paid = !!it.collectedAt;
@@ -106,7 +106,7 @@ export async function calendarIcs(owner: CalendarOwner): Promise<string> {
 
 /** Whether a contract has any dated payment still to come (worth offering a calendar for). */
 export function hasUpcomingPayments(c: Contract) {
-  return planOf(c, todayISO()).some((it) => it.dueDate && !it.collectedAt);
+  return planOf(c, todayISO()).some((it) => it.dueDate && !it.collectedAt && it.state !== "written_off");
 }
 
 /** One-click links for the main calendar apps. Subscriptions update when payments are collected. */

@@ -20,7 +20,7 @@ export default async function CalendarPage({ params }: { params: Promise<{ token
   const { token } = await params;
   const owner = await resolveCalendarToken(token);
   const c = owner?.kind === "member" ? owner.contract : null;
-  const plan = c ? planOf(c, todayISO()).filter((it) => it.dueDate) : [];
+  const plan = c ? planOf(c, todayISO()).filter((it) => it.dueDate && it.state !== "written_off") : [];
   const links = c ? calendarLinks(token, `${BRAND.name} payments`) : null;
 
   return (
