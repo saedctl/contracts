@@ -77,7 +77,7 @@ export function cashEvents(contracts: Contract[], today: string, rates: FxRates 
       const label = plan.length > 1 ? `Instalment ${i + 1} of ${plan.length}` : "Balance";
       if (it.collectedAt) {
         push({ amount: it.amount, date: it.collectedAt.slice(0, 10), label, state: "collected" });
-      } else if (it.dueDate) {
+      } else if (it.dueDate && it.state !== "written_off") {
         push({ amount: it.amount, date: it.dueDate, label, state: it.state === "overdue" ? "overdue" : "due", instalmentId: it.id });
       }
     });

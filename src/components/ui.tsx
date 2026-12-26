@@ -59,13 +59,16 @@ export const STATUS_LABELS: Record<ContractStatus, string> = {
   draft: "Draft", sent: "Sent", viewed: "Viewed", signed: "Signed", declined: "Declined", expired: "Expired",
 };
 
-export function StatusBadge({ status, demo }: { status: ContractStatus; demo?: boolean }) {
+export function StatusBadge({ status, demo, withdrawn }: { status: ContractStatus; demo?: boolean; withdrawn?: boolean }) {
   return (
     <span className="inline-flex items-center gap-1.5">
       <span className={cx("inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12.5px] font-medium ring-1 ring-inset", STATUS_STYLES[status])}>
         <span className="size-1.5 rounded-full bg-current opacity-70" aria-hidden />
         {STATUS_LABELS[status]}
       </span>
+      {withdrawn && status === "signed" && (
+        <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11.5px] font-medium text-zinc-700 ring-1 ring-inset ring-zinc-200">No longer interested</span>
+      )}
       {demo && status === "signed" && (
         <span className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-red-800 ring-1 ring-inset ring-red-200" title="Simulated signature in demo mode — not legally binding">
           Demo

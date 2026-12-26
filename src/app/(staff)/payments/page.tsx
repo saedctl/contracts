@@ -29,6 +29,7 @@ const STATE_STYLES: Record<PaymentState, string> = {
   no_due_date: "bg-amber-50 text-amber-800 ring-amber-200",
   collected: "bg-emerald-50 text-emerald-800 ring-emerald-200",
   paid_in_full: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+  withdrawn: "bg-zinc-100 text-zinc-700 ring-zinc-200",
 };
 
 /** For a USD contract: "≈ £3,940" under the amount, using the rate remembered at signing. */
@@ -169,6 +170,8 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                             <InGbp amount={r.outstanding} c={c} rates={rates} />
                             {r.plan.length > 1 && <div className="text-[13px] text-muted">{r.paidCount} of {r.plan.length} instalments paid</div>}
                           </>
+                        ) : r.writtenOff > 0 ? (
+                          <div className="text-[13px] text-muted">{formatMoney(r.writtenOff, c.currency)} written off</div>
                         ) : <span className="text-muted">—</span>}
                       </td>
                       <td className="px-5 py-4 whitespace-nowrap">
@@ -205,7 +208,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                     </div>
                     <dl className="grid grid-cols-2 gap-2 text-[13.5px]">
                       <div><dt className="text-muted">Collected</dt><dd className="font-medium tabular-nums">{formatMoney(r.totalCollected, c.currency)}<InGbp amount={r.totalCollected} c={c} rates={rates} /></dd></div>
-                      <div><dt className="text-muted">To collect</dt><dd className="font-medium tabular-nums">{r.outstanding > 0 ? formatMoney(r.outstanding, c.currency) : "—"}</dd></div>
+                      <div><dt className="text-muted">To collect</dt><dd className="font-medium tabular-nums">{r.outstanding > 0 ? formatMoney(r.outstanding, c.currency) : r.writtenOff > 0 ? <span className="font-normal text-muted">{formatMoney(r.writtenOff, c.currency)} written off</span> : "—"}</dd></div>
                       {r.next && <div className="col-span-2"><dt className="text-muted">Next due</dt><dd className="tabular-nums">{formatMoney(r.next.amount, c.currency)}{r.next.dueDate ? ` on ${formatShortDate(r.next.dueDate)}` : ""}{r.plan.length > 1 ? ` · ${r.paidCount} of ${r.plan.length} paid` : ""}</dd></div>}
                     </dl>
                     {r.next && (
