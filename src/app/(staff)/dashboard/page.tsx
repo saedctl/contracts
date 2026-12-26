@@ -7,6 +7,7 @@ import { findUnfilled } from "@/lib/template";
 import { pickTemplate, tierLabel } from "@/lib/services/templates";
 import { MEMBERSHIP_TIERS } from "@/lib/types";
 import { todayISO } from "@/lib/utils";
+import { withdrawalOf } from "@/lib/payments";
 import { DashboardMonthlyCash } from "@/components/payments/DashboardMonthlyCash";
 import { PaymentSummary } from "@/components/payments/PaymentSummary";
 import { PeriodSelect } from "@/components/payments/PeriodSelect";
@@ -139,7 +140,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                     </td>
                     <td className="px-5 py-3.5 tabular-nums">{formatMoney(c.amountPaid, c.currency)}</td>
                     <td className="px-5 py-3.5">{c.durationLabel}</td>
-                    <td className="px-5 py-3.5"><StatusBadge status={c.status} demo={c.isDemo} /></td>
+                    <td className="px-5 py-3.5"><StatusBadge status={c.status} demo={c.isDemo} withdrawn={!!withdrawalOf(c)} /></td>
                     {isAdmin && <td className="px-5 py-3.5 text-muted">{c.createdByName ?? "—"}</td>}
                     <td className="px-5 py-3.5 text-muted">{formatDateTime(c.updatedAt)}</td>
                     <td className="px-5 py-3.5 text-right">
@@ -162,7 +163,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                       <p className="truncate font-medium">{c.customerName}</p>
                       <p className="truncate text-[13px] text-muted">{formatMoney(c.amountPaid, c.currency)} · {c.durationLabel}</p>
                     </div>
-                    <StatusBadge status={c.status} demo={c.isDemo} />
+                    <StatusBadge status={c.status} demo={c.isDemo} withdrawn={!!withdrawalOf(c)} />
                   </Link>
                 </li>
               ))}

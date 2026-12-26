@@ -12,9 +12,13 @@ import { Alert, ButtonLink, Card, StatusBadge } from "@/components/ui";
 import { ContractDocument, PaperSheet } from "@/components/ContractDocument";
 import { ContractActions } from "@/components/contracts/ContractActions";
 import { AdminDeleteContract } from "@/components/contracts/AdminDeleteContract";
+import { NoLongerInterestedCard, UndoNoLongerInterested } from "@/components/contracts/NoLongerInterested";
 import { MarkCollectedButton } from "@/components/payments/MarkCollectedButton";
-import { INSTALMENT_STATE_LABELS, PAYMENT_STATE_LABELS, paymentRow } from "@/lib/payments";
+import { INSTALMENT_STATE_LABELS, PAYMENT_STATE_LABELS, paymentRow, withdrawalOf } from "@/lib/payments";
 import { todayISO } from "@/lib/utils";
+import { calendarLinks, hasUpcomingPayments, memberCalendarToken, staffCalendarToken } from "@/lib/services/calendar";
+import { AddToCalendar } from "@/components/AddToCalendar";
+import { CopyButton } from "@/components/CopyButton";
 
 export const metadata: Metadata = { title: "Contract" };
 
@@ -26,6 +30,9 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
   if (!found) notFound();
   // If Dropbox Sign's webhook was missed, opening the contract picks up the latest status.
   const c = await autoSyncIfAwaiting(found);
+  const calendar = c.status === "signed" && !c.anonymisedAt && hasUpcomingPayments(c)
+    ? { staff: calendarLinks(await staffCalendarToken(user), "The Engineers Club payments"), member: calendarLinks(memberCalendarToken(c), "The Engineers Club payments").page }
+    : null;
   const store = await getStore();
   const [events, emails, doc] = await Promise.all([
     store.listAuditEvents({ contractId: c.id, limit: 100 }),
@@ -35,6 +42,8 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
   const pd = (c.providerData ?? {}) as { signer?: Signer; testMode?: boolean; signatureRequestId?: string };
   const awaiting = c.status === "sent" || c.status === "viewed";
 
+  const withdrawal = withdrawalOf(c);
+  const row = c.status === "signed" && !c.anonymisedAt ? paymentRow(c, todayISO()) : null;
   return (
     <div className="space-y-6">
       <div>
@@ -44,7 +53,7 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
             <p className="eyebrow">{c.reference}</p>
             <h1 className="mt-2 font-serif text-[28px] font-semibold leading-tight sm:text-[32px]">{c.customerName}</h1>
             <div className="mt-2 flex flex-wrap items-center gap-3 text-[14px] text-muted">
-              <StatusBadge status={c.status} demo={c.isDemo} />
+              <StatusBadge status={c.status} demo={c.isDemo} withdrawn={!!withdrawalOf(c)} />
               <span>{formatMoney(c.amountPaid, c.currency)} · {c.durationLabel}</span>
             </div>
           </div>
@@ -58,6 +67,36 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
           </div>
         </div>
       </div>
+
+      {withdrawal && row && (
+        <div role="status" className="rounded-xl border border-line bg-white px-4 py-4 shadow-card sm:px-5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex min-w-0 gap-3">
+              <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-600" aria-hidden>
+                <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><circle cx="8" cy="8" r="6" /><path d="M4 12 12 4" /></svg>
+              </span>
+              <div className="min-w-0">
+                <p className="text-[15px] font-semibold leading-6">No longer interested</p>
+                <p className="text-[13px] text-muted">Since {formatLongDate(withdrawal.at.slice(0, 10))} · marked by {withdrawal.byName}</p>
+              </div>
+            </div>
+            {user.role === "admin" && <UndoNoLongerInterested id={c.id} />}
+          </div>
+          <dl className="mt-4 grid grid-cols-2 gap-3 text-[14px] sm:ml-11 sm:max-w-md">
+            <div className="rounded-lg bg-emerald-50 px-3 py-2 ring-1 ring-inset ring-emerald-100">
+              <dt className="text-[12px] font-medium uppercase tracking-wide text-emerald-800">Kept</dt>
+              <dd className="font-serif text-[20px] font-semibold tabular-nums">{formatMoney(row.totalCollected, c.currency)}</dd>
+            </div>
+            <div className="rounded-lg bg-zinc-50 px-3 py-2 ring-1 ring-inset ring-zinc-200">
+              <dt className="text-[12px] font-medium uppercase tracking-wide text-zinc-600">Written off</dt>
+              <dd className="font-serif text-[20px] font-semibold tabular-nums text-zinc-600">{formatMoney(row.writtenOff, c.currency)}</dd>
+            </div>
+          </dl>
+          {withdrawal.reason && (
+            <p className="mt-3 text-[14px] leading-6 sm:ml-11"><span className="text-muted">Reason:</span> {withdrawal.reason}</p>
+          )}
+        </div>
+      )}
 
       {c.isDemo && (
         <Alert tone="warning">
@@ -109,7 +148,9 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
                 <dl className="mt-4 grid gap-x-6 gap-y-4 text-[14px] sm:grid-cols-3">
                   <Item label="Collected at signing" value={`${formatMoney(r.collectedAtSigning, c.currency)} on ${formatLongDate(r.collectedOn)}`} />
                   <Item label="Total collected" value={formatMoney(r.totalCollected, c.currency)} />
-                  <Item label="Still to collect" value={r.outstanding > 0 ? formatMoney(r.outstanding, c.currency) : "Nothing"} />
+                  {r.withdrawal
+                    ? <Item label="Written off" value={r.writtenOff > 0 ? formatMoney(r.writtenOff, c.currency) : "Nothing"} />
+                    : <Item label="Still to collect" value={r.outstanding > 0 ? formatMoney(r.outstanding, c.currency) : "Nothing"} />}
                 </dl>
                 {r.plan.length > 0 && (
                   <div className="mt-5 overflow-hidden rounded-xl border border-line">
@@ -124,9 +165,9 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
                       </thead>
                       <tbody className="divide-y divide-line">
                         {r.plan.map((it, i) => (
-                          <tr key={it.id}>
+                          <tr key={it.id} className={it.state === "written_off" ? "bg-zinc-50/60 text-muted" : undefined}>
                             <td className="px-4 py-3 tabular-nums">
-                              <span className="font-medium">{formatMoney(it.amount, c.currency)}</span>
+                              <span className={it.state === "written_off" ? "font-medium line-through decoration-zinc-400" : "font-medium"}>{formatMoney(it.amount, c.currency)}</span>
                               {r.plan.length > 1 && <span className="ml-2 text-[12.5px] text-muted">{i + 1} of {r.plan.length}</span>}
                             </td>
                             <td className="px-4 py-3 whitespace-nowrap">{it.dueDate ? formatLongDate(it.dueDate) : <span className="text-muted">No date</span>}</td>
@@ -134,12 +175,19 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
                               {it.state === "overdue" ? `Overdue · ${it.daysOverdue} day${it.daysOverdue === 1 ? "" : "s"}` : it.state === "collected" && it.collectedAt ? `Collected ${formatLongDate(it.collectedAt.slice(0, 10))}` : INSTALMENT_STATE_LABELS[it.state]}
                             </td>
                             <td className="px-4 py-3 text-right">
-                              <MarkCollectedButton id={c.id} instalmentId={it.id} amount={formatMoney(it.amount, c.currency)} collected={!!it.collectedAt} canUndo={user.role === "admin"} compact />
+                              {it.state !== "written_off" && <MarkCollectedButton id={c.id} instalmentId={it.id} amount={formatMoney(it.amount, c.currency)} collected={!!it.collectedAt} canUndo={user.role === "admin"} compact />}
                             </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
+                  </div>
+                )}
+                {calendar && (
+                  <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
+                    <span className="mr-1 text-[13px] text-muted">Payment dates:</span>
+                    <AddToCalendar links={calendar.staff} label="Add to my calendar" align="left" />
+                    <CopyButton value={calendar.member} label="Copy member's calendar link" />
                   </div>
                 )}
               </Card>
@@ -191,6 +239,12 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
                     {formatDateTime(e.createdAt)} · {e.actorType === "staff" ? e.actorLabel : e.actorType === "customer" ? "Customer" : e.actorType === "provider" ? e.actorLabel : "System"}
                     {e.event === "provider.event" && ` · ${String(e.details.eventType)}`}
                   </p>
+                  {e.event === "contract.withdrawn" && typeof e.details.amountKept === "number" && (
+                    <p className="text-[12.5px] text-muted">
+                      Kept {formatMoney(e.details.amountKept, c.currency)} · written off {formatMoney(Number(e.details.amountWrittenOff ?? 0), c.currency)}
+                      {e.details.reason ? ` · “${String(e.details.reason)}”` : ""}
+                    </p>
+                  )}
                   {e.event === "contract.fx_rate_recorded" && (
                     <p className="text-[12.5px] text-muted">{String(e.details.rate)} on {String(e.details.rateDate)} (signing date) · {String(e.details.source)}</p>
                   )}
@@ -214,6 +268,13 @@ export default async function ContractPage({ params }: { params: Promise<{ id: s
               {emails.length === 0 && <li className="text-muted">No emails yet.</li>}
             </ul>
           </Card>
+          {user.role === "admin" && row && !withdrawal && (
+            <NoLongerInterestedCard
+              id={c.id}
+              kept={formatMoney(row.totalCollected, c.currency)}
+              writtenOff={row.outstanding > 0 ? formatMoney(row.outstanding, c.currency) : null}
+            />
+          )}
           {user.role === "admin" && <AdminDeleteContract id={c.id} reference={c.reference} status={c.status} />}
         </div>
       </div>
